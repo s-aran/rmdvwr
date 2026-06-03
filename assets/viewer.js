@@ -1,4 +1,5 @@
 document.addEventListener("DOMContentLoaded", async function () {
+  installKeyboardShortcuts();
   installFileDrop();
 
   const blocks = document.querySelectorAll("pre > code.language-mermaid");
@@ -41,6 +42,38 @@ document.addEventListener("DOMContentLoaded", async function () {
     });
   }
 });
+
+function installKeyboardShortcuts() {
+  document.addEventListener("keydown", function (event) {
+    const key = event.key.toLowerCase();
+
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "o") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "open"
+      });
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "r") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "reload"
+      });
+      return;
+    }
+
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.key === "F5") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "reload"
+      });
+    }
+  });
+}
 
 function installFileDrop() {
   document.addEventListener("dragover", function (event) {

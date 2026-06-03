@@ -67,7 +67,7 @@ fn main() {
             .append_item(ID_OPEN, "開く(&O)...\tCtrl+O", "Markdownファイルを開く")
             .append_item(
                 ID_RELOAD,
-                "再読み込み(&R)\tF5",
+                "再読み込み(&R)\tCtrl+R / F5",
                 "現在のファイルを再読み込み",
             )
             .append_item(ID_CSS, "CSSを読み込み(&C)...", "ユーザーCSSを読み込む")
@@ -134,19 +134,7 @@ fn main() {
         let menu_state = Rc::clone(&state);
         frame.on_menu_selected(move |event| match event.get_id() {
             ID_OPEN => {
-                let dialog = FileDialog::builder(&menu_frame)
-                    .with_message("Markdownファイルを選択")
-                    .with_wildcard(MARKDOWN_FILTER)
-                    .build();
-                dialog.show_modal();
-                if let Some(path) = dialog.get_path() {
-                    open_markdown_path(
-                        PathBuf::from(path),
-                        &menu_viewer,
-                        &menu_status,
-                        &menu_state,
-                    );
-                }
+                prompt_open_markdown(&menu_frame, &menu_viewer, &menu_status, &menu_state);
             }
             ID_RELOAD => {
                 refresh_view(&menu_viewer, &menu_status, &menu_state.borrow());
@@ -192,11 +180,18 @@ fn main() {
         });
 
         let script_viewer = viewer.clone();
+        let script_frame = frame.clone();
         let script_status = status.clone();
         let script_state = Rc::clone(&state);
         viewer.on_script_message_received(move |event| {
             if let Some(message) = event.get_string() {
-                handle_script_message(&message, &script_viewer, &script_status, &script_state);
+                handle_script_message(
+                    &message,
+                    &script_frame,
+                    &script_viewer,
+                    &script_status,
+                    &script_state,
+                );
             }
         });
 
@@ -246,6 +241,22 @@ fn install_file_drop_target<W: WxWidget + 'static>(
             true
         })
         .build();
+}
+
+fn prompt_open_markdown(
+    parent: &Frame,
+    viewer: &WebView,
+    status: &StatusBar,
+    state: &Rc<RefCell<ViewerState>>,
+) {
+    let dialog = FileDialog::builder(parent)
+        .with_message("Markdownファイルを選択")
+        .with_wildcard(MARKDOWN_FILTER)
+        .build();
+    dialog.show_modal();
+    if let Some(path) = dialog.get_path() {
+        open_markdown_path(PathBuf::from(path), viewer, status, state);
+    }
 }
 
 fn open_markdown_path(
@@ -309,6 +320,7 @@ fn file_modified(path: &Path) -> Option<SystemTime> {
 
 fn handle_script_message(
     message: &str,
+    parent: &Frame,
     viewer: &WebView,
     status: &StatusBar,
     state: &Rc<RefCell<ViewerState>>,
@@ -318,25 +330,35 @@ fn handle_script_message(
         return;
     };
 
-    if value.get("type").and_then(Value::as_str) != Some("drop-markdown") {
-        return;
+    match value.get("type").and_then(Value::as_str) {
+        Some("drop-markdown") => {
+            let Some(name) = value.get("name").and_then(Value::as_str) else {
+                status.set_status_text("ドロップされたファイル名を取得できませんでした", 0);
+                return;
+            };
+            let Some(content) = value.get("content").and_then(Value::as_str) else {
+                status.set_status_text("ドロップされたMarkdownを読み取れませんでした", 0);
+                return;
+            };
+
+            if !is_markdown_path(Path::new(name)) {
+                status.set_status_text("Markdownファイルをドロップしてください", 0);
+                return;
+            }
+
+            open_dropped_markdown(name.to_string(), content.to_string(), viewer, status, state);
+        }
+        Some("app-command") => match value.get("command").and_then(Value::as_str) {
+            Some("open") => {
+                prompt_open_markdown(parent, viewer, status, state);
+            }
+            Some("reload") => {
+                refresh_view(viewer, status, &state.borrow());
+            }
+            _ => {}
+        },
+        _ => {}
     }
-
-    let Some(name) = value.get("name").and_then(Value::as_str) else {
-        status.set_status_text("ドロップされたファイル名を取得できませんでした", 0);
-        return;
-    };
-    let Some(content) = value.get("content").and_then(Value::as_str) else {
-        status.set_status_text("ドロップされたMarkdownを読み取れませんでした", 0);
-        return;
-    };
-
-    if !is_markdown_path(Path::new(name)) {
-        status.set_status_text("Markdownファイルをドロップしてください", 0);
-        return;
-    }
-
-    open_dropped_markdown(name.to_string(), content.to_string(), viewer, status, state);
 }
 
 fn show_version_dialog(parent: &Frame) {
