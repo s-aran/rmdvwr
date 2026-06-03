@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ const ID_OPEN: i32 = 1001;
 const ID_RELOAD: i32 = 1002;
 const ID_CSS: i32 = 1003;
 const ID_EXIT: i32 = 1004;
+#[cfg(debug_assertions)]
 const ID_DEV_TOOLS: i32 = 2001;
 const ID_THEME_LIGHT: i32 = 3001;
 const ID_THEME_DARK: i32 = 3002;
@@ -71,13 +74,6 @@ fn main() {
             .append_separator()
             .append_item(ID_EXIT, "終了(&X)\tAlt+F4", "アプリケーションを終了")
             .build();
-        let view_menu = Menu::builder()
-            .append_item(
-                ID_DEV_TOOLS,
-                "開発者ツール(&D)\tF12",
-                "WebViewの開発者ツールを開く",
-            )
-            .build();
         let theme_menu = Menu::builder()
             .append_radio_item(
                 ID_THEME_SYSTEM,
@@ -90,9 +86,19 @@ fn main() {
         let help_menu = Menu::builder()
             .append_item(ID_ABOUT, "バージョン情報(&A)", "バージョン情報を表示")
             .build();
-        let menu_bar = MenuBar::builder()
-            .append(file_menu, "ファイル(&F)")
-            .append(view_menu, "表示(&V)")
+        let menu_bar_builder = MenuBar::builder().append(file_menu, "ファイル(&F)");
+        #[cfg(debug_assertions)]
+        let menu_bar_builder = {
+            let view_menu = Menu::builder()
+                .append_item(
+                    ID_DEV_TOOLS,
+                    "開発者ツール(&D)\tF12",
+                    "WebViewの開発者ツールを開く",
+                )
+                .build();
+            menu_bar_builder.append(view_menu, "表示(&V)")
+        };
+        let menu_bar = menu_bar_builder
             .append(theme_menu, "テーマ(&T)")
             .append(help_menu, "ヘルプ(&H)")
             .build();
@@ -106,7 +112,9 @@ fn main() {
         let viewer_sizer = BoxSizer::builder(Orientation::Vertical).build();
 
         let viewer = WebView::builder(&viewer_panel).build();
+        #[cfg(debug_assertions)]
         viewer.enable_access_to_dev_tools(true);
+        #[cfg(debug_assertions)]
         viewer.enable_context_menu(true);
         viewer.add_script_message_handler("rmdvwr");
         show_html(&viewer, &empty_page(Theme::System));
@@ -157,6 +165,7 @@ fn main() {
             ID_EXIT => {
                 menu_frame.close(false);
             }
+            #[cfg(debug_assertions)]
             ID_DEV_TOOLS => {
                 if menu_viewer.show_dev_tools() {
                     menu_status.set_status_text("開発者ツールを開きました", 0);
