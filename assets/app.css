@@ -1,0 +1,130 @@
+body {
+  --page-bg: #f7f7f5;
+  --text-color: #202124;
+  --muted-color: #4b5563;
+  --border-color: #d5d8dc;
+  --subtle-border-color: #e2e4e7;
+  --inline-code-bg: #e8eaed;
+  --code-bg: #202124;
+  --code-color: #f1f3f4;
+  --warning-color: #9a5b00;
+
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--text-color);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+body[data-theme="dark"] {
+  --page-bg: #111315;
+  --text-color: #e8eaed;
+  --muted-color: #b4bbc5;
+  --border-color: #3b4149;
+  --subtle-border-color: #30363d;
+  --inline-code-bg: #2a3037;
+  --code-bg: #050607;
+  --code-color: #f2f4f5;
+  --warning-color: #f6c177;
+}
+
+body[data-theme="light"] {
+  color-scheme: light;
+}
+
+body[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+body[data-theme="system"] {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-theme="system"] {
+    --page-bg: #111315;
+    --text-color: #e8eaed;
+    --muted-color: #b4bbc5;
+    --border-color: #3b4149;
+    --subtle-border-color: #30363d;
+    --inline-code-bg: #2a3037;
+    --code-bg: #050607;
+    --code-color: #f2f4f5;
+    --warning-color: #f6c177;
+  }
+}
+
+.markdown-body {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: clamp(18px, 3.2vw, 42px) clamp(16px, 2.4vw, 36px) clamp(36px, 5vw, 72px);
+  line-height: 1.72;
+  font-size: 16px;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  line-height: 1.28;
+  margin: 1.45em 0 0.55em;
+}
+
+h1 {
+  font-size: 2rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.35em;
+}
+
+h2 {
+  font-size: 1.45rem;
+  border-bottom: 1px solid var(--subtle-border-color);
+  padding-bottom: 0.25em;
+}
+
+p, ul, ol, table, blockquote, pre {
+  margin: 0.9em 0;
+}
+
+pre, code {
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
+
+pre {
+  overflow: auto;
+  background: var(--code-bg);
+  color: var(--code-color);
+  padding: 14px 16px;
+  border-radius: 6px;
+}
+
+code {
+  background: var(--inline-code-bg);
+  padding: 0.12em 0.35em;
+  border-radius: 4px;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+}
+
+blockquote {
+  border-left: 4px solid var(--border-color);
+  color: var(--muted-color);
+  padding-left: 14px;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th, td {
+  border: 1px solid var(--border-color);
+  padding: 6px 10px;
+}
+
+.missing-mermaid::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--warning-color);
+  margin-bottom: 8px;
+}

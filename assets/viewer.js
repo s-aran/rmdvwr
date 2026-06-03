@@ -1,0 +1,108 @@
+document.addEventListener("DOMContentLoaded", async function () {
+  installFileDrop();
+
+  const blocks = document.querySelectorAll("pre > code.language-mermaid");
+
+  blocks.forEach(function (code) {
+    const holder = document.createElement("div");
+    holder.className = "mermaid";
+    holder.textContent = code.textContent;
+    code.parentElement.replaceWith(holder);
+  });
+
+  if (blocks.length === 0) {
+    return;
+  }
+
+  if (!window.mermaid) {
+    document.querySelectorAll(".mermaid").forEach(function (node) {
+      node.classList.add("missing-mermaid");
+      node.setAttribute("data-label", document.body.dataset.mermaidStatus || "Mermaid.js could not be loaded");
+    });
+    return;
+  }
+
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: resolveMermaidTheme()
+  });
+
+  try {
+    if (typeof mermaid.run === "function") {
+      await mermaid.run({ querySelector: ".mermaid" });
+    } else if (typeof mermaid.init === "function") {
+      mermaid.init(undefined, document.querySelectorAll(".mermaid"));
+    }
+  } catch (error) {
+    document.querySelectorAll(".mermaid").forEach(function (node) {
+      node.classList.add("missing-mermaid");
+      node.setAttribute("data-label", "Mermaid render error: " + error.message);
+    });
+  }
+});
+
+function installFileDrop() {
+  document.addEventListener("dragover", function (event) {
+    if (event.dataTransfer && event.dataTransfer.types.includes("Files")) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    }
+  });
+
+  document.addEventListener("drop", async function (event) {
+    if (!event.dataTransfer || !event.dataTransfer.files.length) {
+      return;
+    }
+
+    event.preventDefault();
+
+    const file = Array.from(event.dataTransfer.files).find(function (item) {
+      const name = item.name.toLowerCase();
+      return name.endsWith(".md") || name.endsWith(".markdown");
+    });
+
+    if (!file) {
+      document.body.dataset.mermaidStatus = "Markdown file was not dropped";
+      return;
+    }
+
+    const content = await file.text();
+    postHostMessage({
+      type: "drop-markdown",
+      name: file.name,
+      content: content
+    });
+  });
+}
+
+function resolveMermaidTheme() {
+  const theme = document.body.dataset.theme || "system";
+
+  if (theme === "dark") {
+    return "dark";
+  }
+
+  if (theme === "light") {
+    return "default";
+  }
+
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+
+  return "default";
+}
+
+function postHostMessage(message) {
+  const payload = JSON.stringify(message);
+
+  if (window.rmdvwr && typeof window.rmdvwr.postMessage === "function") {
+    window.rmdvwr.postMessage(payload);
+    return;
+  }
+
+  if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === "function") {
+    window.chrome.webview.postMessage(payload);
+  }
+}
