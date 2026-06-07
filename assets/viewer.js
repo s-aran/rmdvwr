@@ -65,6 +65,42 @@ function installKeyboardShortcuts() {
       return;
     }
 
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && key === "w") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "raw"
+      });
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && key === "c") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "copy-raw"
+      });
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && (event.key === "+" || event.key === "=")) {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "font-up"
+      });
+      return;
+    }
+
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "-") {
+      event.preventDefault();
+      postHostMessage({
+        type: "app-command",
+        command: "font-down"
+      });
+      return;
+    }
+
     if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.key === "F5") {
       event.preventDefault();
       postHostMessage({

@@ -1,11 +1,12 @@
 [package]
 name = "rmdvwr"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [dependencies]
 pulldown-cmark = "0.13"
 serde_json = "1"
+minijinja = "2"
 wxdragon = { version = "0.9", features = ["webview"] }
 
 [build-dependencies]

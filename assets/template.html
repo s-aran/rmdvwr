@@ -2,19 +2,29 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-__BASE_TAG__
+{% if base_url %}<base href="{{ base_url }}">{% endif %}
 <style>
-__APP_CSS__
+{{ app_css }}
 </style>
-__USER_CSS_BLOCK__
-__MERMAID_SCRIPT__
+{% if user_css %}
+<style>
+{{ user_css }}
+</style>
+{% endif %}
+{% if mermaid_script_url %}
+<script src="{{ mermaid_script_url }}"></script>
+{% endif %}
 <script>
-__VIEWER_SCRIPT__
+{{ viewer_script }}
 </script>
+{% if syntax_highlight %}
+<script src="{{ shiki_script_url }}"></script>
+<script src="{{ syntax_script_url }}"></script>
+{% endif %}
 </head>
-<body data-theme="__THEME__" data-mermaid-status="__MERMAID_STATUS__">
+<body data-theme="{{ theme }}" data-mermaid-status="{{ mermaid_status }}" data-syntax-highlight="{{ syntax_highlight }}">
 <main class="markdown-body">
-__BODY__
+{{ body }}
 </main>
 </body>
 </html>
