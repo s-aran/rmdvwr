@@ -3,6 +3,10 @@ pub const APP_DESCRIPTION: &str = "軽量Markdownビューアー";
 
 pub const MARKDOWN_FILTER: &str = "Markdown (*.md;*.markdown)|*.md;*.markdown|All files (*.*)|*.*";
 pub const CSS_FILTER: &str = "CSS (*.css)|*.css|All files (*.*)|*.*";
+pub const MENU_OPEN_FOLDER: &str = "フォルダーを開く(&F)...";
+pub const HELP_OPEN_FOLDER: &str = "ツリールートにするフォルダーを開く";
+pub const TOOL_OPEN_FOLDER: &str = "フォルダー";
+pub const DIALOG_SELECT_FOLDER: &str = "フォルダーを選択";
 
 pub const STATUS_SELECT_MARKDOWN: &str = "Markdownファイルを選択してください";
 pub const STATUS_DROP_MARKDOWN: &str = "Markdownファイルをドロップしてください";

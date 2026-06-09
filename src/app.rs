@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 use wxdragon::art_provider::{ArtClient, ArtId, ArtProvider};
+use wxdragon::dialogs::dir_dialog::{DirDialog, DirDialogStyle};
 use wxdragon::event::{TreeEvents, WebViewEvents};
 use wxdragon::prelude::*;
 use wxdragon::widgets::{Notebook, WebView};
@@ -21,7 +22,7 @@ use crate::ui::main_frame::{
 };
 #[cfg(debug_assertions)]
 use crate::ui::menu::debug::ID_DEV_TOOLS;
-use crate::ui::menu::file::{ID_CSS, ID_EXIT, ID_OPEN, ID_RELOAD, ID_SAVE_HTML};
+use crate::ui::menu::file::{ID_CSS, ID_EXIT, ID_OPEN, ID_OPEN_FOLDER, ID_RELOAD, ID_SAVE_HTML};
 use crate::ui::menu::help::ID_ABOUT;
 use crate::ui::menu::view::{
     ID_CLOSE_ALL_TABS, ID_CLOSE_OTHER_TABS, ID_CLOSE_RIGHT_TABS, ID_CLOSE_SPLIT, ID_CLOSE_TAB,
@@ -44,6 +45,12 @@ enum BrowserSide {
     Secondary,
 }
 
+#[derive(Clone, Copy)]
+enum TreeUpdate {
+    KeepRoot,
+    RefreshRoot,
+}
+
 #[derive(Clone)]
 struct Ui {
     frame: Frame,
@@ -55,6 +62,8 @@ struct Ui {
     secondary_viewer: WebView,
     primary_extra_viewers: Rc<RefCell<Vec<WebView>>>,
     secondary_extra_viewers: Rc<RefCell<Vec<WebView>>>,
+    primary_tab_paths: Rc<RefCell<Vec<Option<PathBuf>>>>,
+    secondary_tab_paths: Rc<RefCell<Vec<Option<PathBuf>>>>,
     primary_locked_tabs: Rc<RefCell<Vec<bool>>>,
     secondary_locked_tabs: Rc<RefCell<Vec<bool>>>,
     status: StatusBar,
@@ -62,6 +71,7 @@ struct Ui {
     right_panel: Panel,
     tree: TreeCtrl,
     all_files_check: CheckBox,
+    suppress_tree_selection: Rc<RefCell<bool>>,
     outline_slider: Slider,
     outline_label: StaticText,
     outline_list: ListBox,
@@ -165,6 +175,8 @@ pub fn run() {
             secondary_viewer: secondary_viewer.clone(),
             primary_extra_viewers: Rc::new(RefCell::new(Vec::new())),
             secondary_extra_viewers: Rc::new(RefCell::new(Vec::new())),
+            primary_tab_paths: Rc::new(RefCell::new(vec![None])),
+            secondary_tab_paths: Rc::new(RefCell::new(vec![None])),
             primary_locked_tabs: Rc::new(RefCell::new(Vec::new())),
             secondary_locked_tabs: Rc::new(RefCell::new(Vec::new())),
             status: status.clone(),
@@ -172,6 +184,7 @@ pub fn run() {
             right_panel: right_panel.clone(),
             tree: tree.clone(),
             all_files_check: all_files_check.clone(),
+            suppress_tree_selection: Rc::new(RefCell::new(false)),
             outline_slider: outline_slider.clone(),
             outline_label: outline_label.clone(),
             outline_list: outline_list.clone(),
@@ -179,14 +192,9 @@ pub fn run() {
         };
         let state = Rc::new(RefCell::new(ViewerState::default()));
 
-        rebuild_file_tree(&tree, &state.borrow());
+        rebuild_file_tree(&ui, &state.borrow(), None);
         update_toolbar_toggles(&ui, &state.borrow());
         install_events(&ui, &state);
-        install_file_drop_target(frame, &ui, &state);
-        install_browser_drop_target(&primary_viewer, &ui, &state, BrowserSide::Primary);
-        install_browser_drop_target(&secondary_viewer, &ui, &state, BrowserSide::Secondary);
-        install_browser_drop_target(&ui.primary_tabs, &ui, &state, BrowserSide::Primary);
-        install_browser_drop_target(&ui.secondary_tabs, &ui, &state, BrowserSide::Secondary);
 
         let reload_ui = ui.clone();
         let reload_state = Rc::clone(&state);
@@ -224,6 +232,9 @@ fn install_events(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
     let tree_ui = ui.clone();
     let tree_state = Rc::clone(state);
     ui.tree.on_selection_changed(move |event| {
+        if *tree_ui.suppress_tree_selection.borrow() {
+            return;
+        }
         let Some(item) = event.get_item() else {
             return;
         };
@@ -242,7 +253,13 @@ fn install_events(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
                 .set_status_text(text::STATUS_NON_MARKDOWN_NOT_RENDERED, 0);
             return;
         }
-        open_markdown_path_to(path.clone(), &tree_ui, &tree_state, BrowserSide::Primary);
+        open_markdown_path_to(
+            path.clone(),
+            &tree_ui,
+            &tree_state,
+            BrowserSide::Primary,
+            TreeUpdate::KeepRoot,
+        );
     });
 
     let middle_ui = ui.clone();
@@ -271,6 +288,7 @@ fn install_events(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
             &middle_ui,
             &middle_state,
             BrowserSide::Primary,
+            TreeUpdate::KeepRoot,
         );
     });
 
@@ -322,7 +340,8 @@ fn install_events(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
     let check_state = Rc::clone(state);
     ui.all_files_check.on_toggled(move |event| {
         check_state.borrow_mut().show_all_files = event.is_checked();
-        rebuild_file_tree(&check_ui.tree, &check_state.borrow());
+        let state = check_state.borrow();
+        rebuild_file_tree(&check_ui, &state, state.markdown_path.as_deref());
     });
 
     let slider_ui = ui.clone();
@@ -360,6 +379,8 @@ fn install_events(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
     install_browser_script_handler(&ui.secondary_viewer, ui, state);
     install_notebook_middle_close(&ui.primary_tabs, ui, BrowserSide::Primary);
     install_notebook_middle_close(&ui.secondary_tabs, ui, BrowserSide::Secondary);
+    install_notebook_page_changed(&ui.primary_tabs, ui, state, BrowserSide::Primary);
+    install_notebook_page_changed(&ui.secondary_tabs, ui, state, BrowserSide::Secondary);
 }
 
 fn install_notebook_middle_close(notebook: &Notebook, ui: &Ui, side: BrowserSide) {
@@ -367,6 +388,20 @@ fn install_notebook_middle_close(notebook: &Notebook, ui: &Ui, side: BrowserSide
     let notebook = *notebook;
     notebook.on_mouse_middle_down(move |_| {
         close_selected_tab(&ui, side);
+    });
+}
+
+fn install_notebook_page_changed(
+    notebook: &Notebook,
+    ui: &Ui,
+    state: &Rc<RefCell<ViewerState>>,
+    side: BrowserSide,
+) {
+    let ui = ui.clone();
+    let state = Rc::clone(state);
+    let notebook = *notebook;
+    notebook.on_page_changed(move |_| {
+        sync_selected_tab(ui.clone(), &state, side);
     });
 }
 
@@ -383,6 +418,7 @@ fn install_browser_script_handler(viewer: &WebView, ui: &Ui, state: &Rc<RefCell<
 fn handle_command(id: i32, ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
     match id {
         ID_OPEN => prompt_open_markdown(ui, state),
+        ID_OPEN_FOLDER => prompt_open_folder(ui, state),
         ID_RELOAD => refresh_view(ui, &mut state.borrow_mut()),
         ID_CSS => {
             let dialog = FileDialog::builder(&ui.frame)
@@ -512,41 +548,48 @@ fn close_browser_split(ui: &Ui) {
 fn tab_parts(
     ui: &Ui,
     side: BrowserSide,
-) -> (Notebook, Rc<RefCell<Vec<WebView>>>, Rc<RefCell<Vec<bool>>>) {
+) -> (
+    Notebook,
+    Rc<RefCell<Vec<WebView>>>,
+    Rc<RefCell<Vec<Option<PathBuf>>>>,
+    Rc<RefCell<Vec<bool>>>,
+) {
     match side {
         BrowserSide::Primary => (
             ui.primary_tabs,
             Rc::clone(&ui.primary_extra_viewers),
+            Rc::clone(&ui.primary_tab_paths),
             Rc::clone(&ui.primary_locked_tabs),
         ),
         BrowserSide::Secondary => (
             ui.secondary_tabs,
             Rc::clone(&ui.secondary_extra_viewers),
+            Rc::clone(&ui.secondary_tab_paths),
             Rc::clone(&ui.secondary_locked_tabs),
         ),
     }
 }
 
 fn close_selected_tab(ui: &Ui, side: BrowserSide) {
-    let (notebook, viewers, locks) = tab_parts(ui, side);
+    let (notebook, viewers, paths, locks) = tab_parts(ui, side);
     let selection = notebook.selection();
     if selection <= 0 {
         return;
     }
-    close_extra_tab(&notebook, &viewers, &locks, selection as usize);
+    close_extra_tab(&notebook, &viewers, &paths, &locks, selection as usize);
 }
 
 fn close_all_tabs(ui: &Ui, side: BrowserSide) {
-    let (notebook, viewers, locks) = tab_parts(ui, side);
+    let (notebook, viewers, paths, locks) = tab_parts(ui, side);
     let mut index = notebook.get_page_count();
     while index > 1 {
         index -= 1;
-        close_extra_tab(&notebook, &viewers, &locks, index);
+        close_extra_tab(&notebook, &viewers, &paths, &locks, index);
     }
 }
 
 fn close_other_tabs(ui: &Ui, side: BrowserSide) {
-    let (notebook, viewers, locks) = tab_parts(ui, side);
+    let (notebook, viewers, paths, locks) = tab_parts(ui, side);
     let keep = notebook.selection();
     let mut index = notebook.get_page_count();
     while index > 1 {
@@ -554,12 +597,12 @@ fn close_other_tabs(ui: &Ui, side: BrowserSide) {
         if keep >= 0 && index == keep as usize {
             continue;
         }
-        close_extra_tab(&notebook, &viewers, &locks, index);
+        close_extra_tab(&notebook, &viewers, &paths, &locks, index);
     }
 }
 
 fn close_right_tabs(ui: &Ui, side: BrowserSide) {
-    let (notebook, viewers, locks) = tab_parts(ui, side);
+    let (notebook, viewers, paths, locks) = tab_parts(ui, side);
     let selection = notebook.selection();
     if selection < 0 {
         return;
@@ -567,13 +610,14 @@ fn close_right_tabs(ui: &Ui, side: BrowserSide) {
     let mut index = notebook.get_page_count();
     while index > selection as usize + 1 {
         index -= 1;
-        close_extra_tab(&notebook, &viewers, &locks, index);
+        close_extra_tab(&notebook, &viewers, &paths, &locks, index);
     }
 }
 
 fn close_extra_tab(
     notebook: &Notebook,
     viewers: &Rc<RefCell<Vec<WebView>>>,
+    paths: &Rc<RefCell<Vec<Option<PathBuf>>>>,
     locks: &Rc<RefCell<Vec<bool>>>,
     page_index: usize,
 ) {
@@ -588,6 +632,9 @@ fn close_extra_tab(
         if extra_index < viewers.borrow().len() {
             viewers.borrow_mut().remove(extra_index);
         }
+        if page_index < paths.borrow().len() {
+            paths.borrow_mut().remove(page_index);
+        }
         if extra_index < locks.borrow().len() {
             locks.borrow_mut().remove(extra_index);
         }
@@ -595,7 +642,7 @@ fn close_extra_tab(
 }
 
 fn set_selected_tab_lock(ui: &Ui, side: BrowserSide, locked: bool) {
-    let (notebook, _, locks) = tab_parts(ui, side);
+    let (notebook, _, _, locks) = tab_parts(ui, side);
     let selection = notebook.selection();
     if selection <= 0 {
         return;
@@ -622,9 +669,10 @@ fn update_toolbar_toggles(ui: &Ui, state: &ViewerState) {
     // }
 }
 
-fn rebuild_file_tree(tree: &TreeCtrl, state: &ViewerState) {
+fn rebuild_file_tree(ui: &Ui, state: &ViewerState, select_path: Option<&Path>) {
+    let tree = &ui.tree;
     tree.delete_all_items();
-    let root_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let root_path = file_tree_root_path(state);
     let label = root_path
         .file_name()
         .and_then(|name| name.to_str())
@@ -639,6 +687,20 @@ fn rebuild_file_tree(tree: &TreeCtrl, state: &ViewerState) {
     };
     populate_tree_dir(tree, &root, &root_path, state.show_all_files);
     tree.expand(&root);
+    if let Some(path) = select_path {
+        select_tree_path(ui, &root, path);
+    }
+}
+
+fn file_tree_root_path(state: &ViewerState) -> PathBuf {
+    state.tree_root_path.clone().unwrap_or_else(|| {
+        state
+            .markdown_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    })
 }
 
 fn populate_tree_dir(tree: &TreeCtrl, parent: &TreeItemId, dir: &Path, show_all_files: bool) {
@@ -688,6 +750,33 @@ fn populate_tree_dir(tree: &TreeCtrl, parent: &TreeItemId, dir: &Path, show_all_
     }
 }
 
+fn select_tree_path(ui: &Ui, root: &TreeItemId, path: &Path) {
+    let Some(item) = find_tree_item_by_path(&ui.tree, root, path) else {
+        return;
+    };
+    *ui.suppress_tree_selection.borrow_mut() = true;
+    ui.tree.select_item(&item);
+    ui.tree.ensure_visible(&item);
+    *ui.suppress_tree_selection.borrow_mut() = false;
+}
+
+fn find_tree_item_by_path(tree: &TreeCtrl, item: &TreeItemId, target: &Path) -> Option<TreeItemId> {
+    let data = tree.get_custom_data(item)?;
+    let path = data.downcast_ref::<PathBuf>()?;
+    if path == target {
+        return Some(item.clone());
+    }
+
+    let mut child = tree.get_first_child(item).map(|(child, _)| child);
+    while let Some(current) = child {
+        if let Some(found) = find_tree_item_by_path(tree, &current, target) {
+            return Some(found);
+        }
+        child = tree.get_next_sibling(&current);
+    }
+    None
+}
+
 fn has_visible_tree_children(dir: &Path, show_all_files: bool) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
@@ -702,80 +791,38 @@ fn has_visible_tree_children(dir: &Path, show_all_files: bool) -> bool {
     })
 }
 
-fn install_file_drop_target<W: WxWidget + 'static>(
-    window: &W,
-    ui: &Ui,
-    state: &Rc<RefCell<ViewerState>>,
-) {
-    let ui = ui.clone();
-    let state = Rc::clone(state);
-    let _drop_target = FileDropTarget::builder(window)
-        .with_on_enter(|_, _, _| DragResult::Copy)
-        .with_on_drag_over(|_, _, _| DragResult::Copy)
-        .with_on_drop_files(move |files, _, _| {
-            let Some(path) = files
-                .into_iter()
-                .map(PathBuf::from)
-                .find(|path| is_markdown_path(path))
-            else {
-                ui.status.set_status_text(text::STATUS_DROP_MARKDOWN, 0);
-                return false;
-            };
-            open_markdown_path_to(path, &ui, &state, BrowserSide::Primary);
-            true
+#[allow(dead_code)]
+fn dropped_markdown_path(files: Vec<String>, ui: &Ui) -> Option<PathBuf> {
+    if files.is_empty() {
+        ui.status.set_status_text(text::STATUS_DROP_MARKDOWN, 0);
+        return None;
+    }
+
+    let paths = files
+        .into_iter()
+        .filter_map(|file| {
+            let file = file.trim();
+            if file.is_empty() {
+                None
+            } else if file.starts_with("file://") {
+                file_url_to_path(file)
+            } else {
+                Some(PathBuf::from(file))
+            }
         })
-        .build();
-}
-
-fn install_browser_drop_target<W: WxWidget + 'static>(
-    window: &W,
-    ui: &Ui,
-    state: &Rc<RefCell<ViewerState>>,
-    side_hint: BrowserSide,
-) {
-    let ui = ui.clone();
-    let state = Rc::clone(state);
-    let _drop_target = FileDropTarget::builder(window)
-        .with_on_enter(|_, _, _| DragResult::Copy)
-        .with_on_drag_over(|_, _, _| DragResult::Copy)
-        .with_on_drop_files(move |files, x, y| {
-            let Some(path) = files
-                .into_iter()
-                .map(PathBuf::from)
-                .find(|path| is_markdown_path(path))
-            else {
-                ui.status.set_status_text(text::STATUS_DROP_MARKDOWN, 0);
-                return false;
-            };
-
-            let side = browser_drop_side(&ui, x, y, side_hint);
-            open_markdown_path_to(path, &ui, &state, side);
-            true
-        })
-        .build();
-}
-
-fn browser_drop_side(ui: &Ui, x: i32, y: i32, side_hint: BrowserSide) -> BrowserSide {
-    if *ui.split_mode.borrow() != SplitMode::None {
-        return side_hint;
+        .collect::<Vec<_>>();
+    if let Some(path) = paths.iter().find(|path| is_markdown_path(path)) {
+        return Some(path.clone());
     }
-    let size = ui.browser_splitter.get_size();
-    let width = size.width;
-    let height = size.height;
-    if width <= 0 || height <= 0 {
-        return BrowserSide::Primary;
-    }
-    let horizontal_margin = width / 4;
-    let vertical_margin = height / 4;
-    if y < vertical_margin || y > height - vertical_margin {
-        split_browser(ui, SplitMode::Horizontal);
-        BrowserSide::Secondary
-    } else if x < horizontal_margin || x > width - horizontal_margin {
-        split_browser(ui, SplitMode::Vertical);
-        BrowserSide::Secondary
-    } else {
-        BrowserSide::Primary
-    }
+
+    let first = paths
+        .first()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    ui.status
+        .set_status_text(&format!("Markdownファイルではありません: {first}"), 0);
+    None
 }
 
 fn prompt_open_markdown(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
@@ -785,8 +832,53 @@ fn prompt_open_markdown(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
         .build();
     dialog.show_modal();
     if let Some(path) = dialog.get_path() {
-        open_markdown_path_to(PathBuf::from(path), ui, state, BrowserSide::Primary);
+        open_markdown_path_to(
+            PathBuf::from(path),
+            ui,
+            state,
+            BrowserSide::Primary,
+            TreeUpdate::RefreshRoot,
+        );
     }
+}
+
+fn prompt_open_folder(ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
+    let default_path = file_tree_root_path(&state.borrow());
+    let default_path = default_path.to_string_lossy().to_string();
+    let dialog = DirDialog::builder(&ui.frame, text::DIALOG_SELECT_FOLDER, &default_path)
+        .with_style(DirDialogStyle::MustExist.bits())
+        .build();
+    dialog.show_modal();
+    let Some(path) = dialog.get_path().map(PathBuf::from) else {
+        return;
+    };
+    open_folder_root(path, ui, state);
+}
+
+fn open_folder_root(path: PathBuf, ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
+    if !path.is_dir() {
+        return;
+    }
+    {
+        let mut state = state.borrow_mut();
+        state.tree_root_path = Some(path);
+        clear_current_document(&mut state);
+    }
+    set_current_tab_path(ui, BrowserSide::Primary, None);
+    let state_ref = state.borrow();
+    rebuild_file_tree(ui, &state_ref, None);
+    drop(state_ref);
+    refresh_view(ui, &mut state.borrow_mut());
+}
+
+fn clear_current_document(state: &mut ViewerState) {
+    state.markdown_path = None;
+    state.dropped_document = None;
+    state.last_modified = None;
+    state.markdown_source.clear();
+    state.headings.clear();
+    state.outline_indices.clear();
+    state.rendered_html_path = None;
 }
 
 fn open_markdown_path_to(
@@ -794,6 +886,7 @@ fn open_markdown_path_to(
     ui: &Ui,
     state: &Rc<RefCell<ViewerState>>,
     side: BrowserSide,
+    tree_update: TreeUpdate,
 ) {
     if !is_markdown_path(&path) {
         ui.status
@@ -804,8 +897,16 @@ fn open_markdown_path_to(
     {
         let mut state = state.borrow_mut();
         state.last_modified = file_modified(&path);
-        state.markdown_path = Some(path);
+        state.markdown_path = Some(path.clone());
         state.dropped_document = None;
+        if matches!(tree_update, TreeUpdate::RefreshRoot) {
+            state.tree_root_path = path.parent().map(Path::to_path_buf);
+        }
+    }
+    set_current_tab_path(ui, side, Some(path));
+    if matches!(tree_update, TreeUpdate::RefreshRoot) {
+        let state = state.borrow();
+        rebuild_file_tree(ui, &state, state.markdown_path.as_deref());
     }
     set_current_tab_label(ui, side, &label);
     refresh_view_to(ui, &mut state.borrow_mut(), side);
@@ -822,17 +923,70 @@ fn set_current_tab_label(ui: &Ui, side: BrowserSide, label: &str) {
     let _ = (ui, side, label);
 }
 
+fn tab_paths(ui: &Ui, side: BrowserSide) -> Rc<RefCell<Vec<Option<PathBuf>>>> {
+    match side {
+        BrowserSide::Primary => Rc::clone(&ui.primary_tab_paths),
+        BrowserSide::Secondary => Rc::clone(&ui.secondary_tab_paths),
+    }
+}
+
+fn selected_tab_index(ui: &Ui, side: BrowserSide) -> Option<usize> {
+    let notebook = match side {
+        BrowserSide::Primary => ui.primary_tabs,
+        BrowserSide::Secondary => ui.secondary_tabs,
+    };
+    let selection = notebook.selection();
+    (selection >= 0).then_some(selection as usize)
+}
+
+fn set_current_tab_path(ui: &Ui, side: BrowserSide, path: Option<PathBuf>) {
+    let Some(index) = selected_tab_index(ui, side) else {
+        return;
+    };
+    let paths = tab_paths(ui, side);
+    let mut paths = paths.borrow_mut();
+    if index >= paths.len() {
+        paths.resize(index + 1, None);
+    }
+    paths[index] = path;
+}
+
+fn selected_tab_path(ui: &Ui, side: BrowserSide) -> Option<PathBuf> {
+    let index = selected_tab_index(ui, side)?;
+    tab_paths(ui, side).borrow().get(index).cloned().flatten()
+}
+
+fn sync_selected_tab(ui: Ui, state: &Rc<RefCell<ViewerState>>, side: BrowserSide) {
+    let path = selected_tab_path(&ui, side);
+    let old_root = file_tree_root_path(&state.borrow());
+    let should_rebuild_tree = path
+        .as_deref()
+        .is_none_or(|path| !path.starts_with(&old_root));
+    {
+        let mut state = state.borrow_mut();
+        state.markdown_path = path.clone();
+        state.dropped_document = None;
+        state.last_modified = path.as_deref().and_then(file_modified);
+    }
+    if should_rebuild_tree {
+        let state = state.borrow();
+        rebuild_file_tree(&ui, &state, state.markdown_path.as_deref());
+    }
+    refresh_view_to(&ui, &mut state.borrow_mut(), side);
+}
+
 fn open_markdown_path_in_new_tab(
     path: PathBuf,
     ui: &Ui,
     state: &Rc<RefCell<ViewerState>>,
     side: BrowserSide,
+    tree_update: TreeUpdate,
 ) {
     if !is_markdown_path(&path) {
         return;
     }
     create_browser_tab(ui, state, side, tab_label_for_path(&path));
-    open_markdown_path_to(path, ui, state, side);
+    open_markdown_path_to(path, ui, state, side, tree_update);
 }
 
 fn open_dropped_markdown(name: String, content: String, ui: &Ui, state: &Rc<RefCell<ViewerState>>) {
@@ -842,6 +996,7 @@ fn open_dropped_markdown(name: String, content: String, ui: &Ui, state: &Rc<RefC
         state.dropped_document = Some(DroppedDocument { name, content });
         state.last_modified = None;
     }
+    set_current_tab_path(ui, BrowserSide::Primary, None);
     refresh_view(ui, &mut state.borrow_mut());
 }
 
@@ -862,16 +1017,17 @@ fn create_browser_tab(ui: &Ui, state: &Rc<RefCell<ViewerState>>, side: BrowserSi
     sizer.add(&viewer, 1, SizerFlag::Expand, 0);
     page.set_sizer(sizer, true);
     notebook.add_page(&page, &label, true, None);
-    install_browser_drop_target(&viewer, ui, state, side);
     install_browser_script_handler(&viewer, ui, state);
 
     match side {
         BrowserSide::Primary => {
             ui.primary_extra_viewers.borrow_mut().push(viewer);
+            ui.primary_tab_paths.borrow_mut().push(None);
             ui.primary_locked_tabs.borrow_mut().push(false);
         }
         BrowserSide::Secondary => {
             ui.secondary_extra_viewers.borrow_mut().push(viewer);
+            ui.secondary_tab_paths.borrow_mut().push(None);
             ui.secondary_locked_tabs.borrow_mut().push(false);
         }
     }
@@ -926,6 +1082,59 @@ fn handle_script_message(message: &str, ui: &Ui, state: &Rc<RefCell<ViewerState>
         },
         _ => {}
     }
+}
+
+#[allow(dead_code)]
+fn dropped_path_from_browser(value: &str) -> Option<PathBuf> {
+    value
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .find_map(|line| {
+            if line.starts_with("file://") {
+                file_url_to_path(line)
+            } else {
+                Some(PathBuf::from(line))
+            }
+        })
+}
+
+#[allow(dead_code)]
+fn file_url_to_path(url: &str) -> Option<PathBuf> {
+    let mut value = url.strip_prefix("file://")?.to_string();
+    if let Some(stripped) = value.strip_prefix("localhost/") {
+        value = stripped.to_string();
+    }
+    value = percent_decode_path(&value);
+    if cfg!(windows) {
+        if value.len() >= 3 && value.as_bytes().get(0) == Some(&b'/') && value.as_bytes()[2] == b':'
+        {
+            value.remove(0);
+        }
+        value = value.replace('/', "\\");
+    }
+    Some(PathBuf::from(value))
+}
+
+#[allow(dead_code)]
+fn percent_decode_path(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3]) {
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    output.push(byte);
+                    index += 3;
+                    continue;
+                }
+            }
+        }
+        output.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 fn show_version_dialog(parent: &Frame) {

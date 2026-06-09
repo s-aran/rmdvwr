@@ -140,9 +140,28 @@ function installFileDrop() {
     postHostMessage({
       type: "drop-markdown",
       name: file.name,
+      path: droppedFilePath(file, event.dataTransfer),
       content: content
     });
   });
+}
+
+function droppedFilePath(file, dataTransfer) {
+  if (typeof file.path === "string" && file.path.length > 0) {
+    return file.path;
+  }
+
+  for (const format of ["text/uri-list", "text/plain", "URL"]) {
+    try {
+      const value = dataTransfer.getData(format);
+      if (value) {
+        return value;
+      }
+    } catch (_) {
+    }
+  }
+
+  return "";
 }
 
 function resolveMermaidTheme() {

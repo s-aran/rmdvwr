@@ -4,7 +4,7 @@ use crate::{
     text,
     ui::{
         menu::{
-            file::{ID_OPEN, ID_RELOAD, ID_SAVE_HTML},
+            file::{ID_OPEN, ID_OPEN_FOLDER, ID_RELOAD, ID_SAVE_HTML},
             view::{
                 ID_CLOSE_SPLIT, ID_COPY_RAW, ID_FONT_DOWN, ID_FONT_RESET, ID_FONT_UP, ID_LEFT_PANE,
                 ID_RAW, ID_RIGHT_PANE, ID_SPLIT_HORIZONTAL, ID_SPLIT_VERTICAL, ID_SYNTAX,
@@ -36,6 +36,12 @@ impl MainToolBar {
         let toolbar = frame.create_tool_bar(Some(ToolBarStyle::Flat), 0)?;
 
         Self::add_tool(&toolbar, ID_OPEN, text::TOOL_OPEN, ArtId::FileOpen);
+        Self::add_tool(
+            &toolbar,
+            ID_OPEN_FOLDER,
+            text::TOOL_OPEN_FOLDER,
+            ArtId::FolderOpen,
+        );
         Self::add_tool(&toolbar, ID_RELOAD, text::TOOL_RELOAD, ArtId::Redo);
         Self::add_tool(
             &toolbar,

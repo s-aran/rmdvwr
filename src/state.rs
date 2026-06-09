@@ -12,6 +12,7 @@ pub struct Heading {
 
 pub struct ViewerState {
     pub markdown_path: Option<PathBuf>,
+    pub tree_root_path: Option<PathBuf>,
     pub dropped_document: Option<DroppedDocument>,
     pub css_path: Option<PathBuf>,
     pub theme: Theme,
@@ -56,6 +57,7 @@ impl Default for ViewerState {
     fn default() -> Self {
         Self {
             markdown_path: None,
+            tree_root_path: None,
             dropped_document: None,
             css_path: None,
             theme: Theme::System,
