@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,14 +123,15 @@ fn render_document_html(
     base_url: &str,
     state: &ViewerState,
 ) -> Result<(String, Vec<Heading>), String> {
-    let headings = extract_headings(markdown);
+    let rendered_markdown = normalize_leading_front_matter(markdown);
+    let headings = extract_headings(&rendered_markdown);
     let body = if state.raw_mode {
         format!(
             r#"<pre class="raw-markdown"><code class="language-markdown">{}</code></pre>"#,
             escape_html(markdown)
         )
     } else {
-        render_markdown_body(markdown, &headings)
+        render_markdown_body(&rendered_markdown, &headings)
     };
     let html = page_shell(
         &body,
@@ -140,6 +142,35 @@ fn render_document_html(
         state.syntax_highlight,
     )?;
     Ok((html, headings))
+}
+
+fn normalize_leading_front_matter(markdown: &str) -> Cow<'_, str> {
+    let (line_ending, opening_len) = if markdown.starts_with("---\r\n") {
+        ("\r\n", 5)
+    } else if markdown.starts_with("---\n") {
+        ("\n", 4)
+    } else {
+        return Cow::Borrowed(markdown);
+    };
+
+    let mut offset = opening_len;
+    for line in markdown[opening_len..].split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            let before_closing = &markdown[..offset];
+            if before_closing.ends_with(&format!("{line_ending}{line_ending}")) {
+                return Cow::Borrowed(markdown);
+            }
+
+            let mut normalized = String::with_capacity(markdown.len() + line_ending.len());
+            normalized.push_str(before_closing);
+            normalized.push_str(line_ending);
+            normalized.push_str(&markdown[offset..]);
+            return Cow::Owned(normalized);
+        }
+        offset += line.len();
+    }
+
+    Cow::Borrowed(markdown)
 }
 
 fn render_markdown_body(markdown: &str, headings: &[Heading]) -> String {
@@ -267,6 +298,43 @@ fn slugify(text: &str) -> String {
         String::from("heading")
     } else {
         slug
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leading_front_matter_is_rendered_as_rules_and_paragraph() {
+        let markdown = "---\nfoo: bar\n---\n";
+        let normalized = normalize_leading_front_matter(markdown);
+        let headings = extract_headings(&normalized);
+        let html = render_markdown_body(&normalized, &headings);
+
+        assert!(headings.is_empty());
+        assert_eq!(html, "<hr />\n<p>foo: bar</p>\n<hr />\n");
+    }
+
+    #[test]
+    fn heading_after_leading_front_matter_remains_a_heading() {
+        let markdown = "---\r\nfoo: bar\r\n---\r\n\r\n# Title\r\n";
+        let normalized = normalize_leading_front_matter(markdown);
+        let headings = extract_headings(&normalized);
+
+        assert_eq!(headings.len(), 1);
+        assert_eq!(headings[0].level, 1);
+        assert_eq!(headings[0].text, "Title");
+    }
+
+    #[test]
+    fn non_leading_rules_are_not_rewritten() {
+        let markdown = "foo: bar\n---\n";
+
+        assert!(matches!(
+            normalize_leading_front_matter(markdown),
+            Cow::Borrowed(_)
+        ));
     }
 }
 
